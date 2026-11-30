@@ -7,9 +7,10 @@ cask "omarchy" do
   desc "Installs Omarchy alongside macOS on Apple Silicon Macs"
   homepage "https://github.com/omacom/omarchy-mac-installer"
 
+  # Bumped by .github/workflows/bump.yml from the signed stable catalog, not
+  # GitHub's latest release, which can be an edge-only build.
   livecheck do
-    url :url
-    strategy :github_latest
+    skip "Follows the signed stable catalog of omacom/omarchy-mac-installer"
   end
 
   depends_on arch: :arm64
