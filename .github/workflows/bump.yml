@@ -1,8 +1,14 @@
-# Bump workflow. Opens a PR updating Casks/omarchy.rb when omacom/omarchy-mac-installer publishes
-# a release (vX.Y.Z with its .dmg.sha256 asset). Runs hourly, on a
-# repository_dispatch "installer-released" event (payload {"version": "2.3.16"}),
-# or by hand. With no version given it takes the newest vX.Y.Z release, pre-releases
-# included, since installer releases are marked pre-release.
+# Bump workflow. Opens a PR updating Casks/omarchy.rb to the installer version
+# the signed stable catalog of omacom/omarchy-mac-installer offers. GitHub's
+# newest installer release is not enough: the release pipeline promotes an app
+# version to stable only after its gates pass, and an edge-only release must
+# not reach Homebrew users. Runs hourly, on a repository_dispatch
+# "installer-released" event, or by hand; each run reads the catalog, so a
+# dispatch payload cannot choose the version.
+#
+# The catalog envelope is {catalog: base64 JSON, signature: base64 raw Ed25519}
+# and must verify against TRUST_ROOT, a copy of the installer repo's
+# Release/trust-root.ed25519.pub (base64). Rotating that key means updating it here.
 name: Bump omarchy cask
 on:
   repository_dispatch:
@@ -10,37 +16,57 @@ on:
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
-    inputs:
-      version:
-        description: Installer version, e.g. 2.3.16 (empty for the newest release)
-        required: false
 permissions:
   contents: write
   pull-requests: write
+env:
+  CATALOG_URL: https://github.com/omacom/omarchy-mac-installer/releases/download/catalog-stable/catalog-stable.signed.json
+  TRUST_ROOT: dsjH9t49ZNTlVrwMsJecWnPvWNe5xTJEtJQtnyIAnsM=
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
 jobs:
   bump:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Read the stable catalog
+        id: stable
+        run: bash .github/stable-installer.sh >>"$GITHUB_OUTPUT"
       - name: Update version and checksum
         env:
-          VERSION: ${{ github.event.client_payload.version || inputs.version }}
+          VERSION: ${{ steps.stable.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [[ -z $VERSION ]]; then
-            VERSION=$(gh release list -R omacom/omarchy-mac-installer --limit 30 --json tagName -q '.[].tagName' \
-              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V | tail -1)
+          current=$(sed -nE 's/^  version "(.*)"/\1/p' Casks/omarchy.rb)
+          if [[ $VERSION == "$current" ]]; then
+            echo "cask is already at $VERSION"
+            exit 0
           fi
-          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: $VERSION"; exit 1; }
-          git ls-remote --exit-code origin "refs/heads/bump-omarchy-$VERSION" >/dev/null && { echo "PR branch for $VERSION exists"; exit 0; }
+          # Homebrew can't downgrade a cask cleanly, so a stable rollback holds here.
+          if [[ $(printf '%s\n' "$VERSION" "$current" | sort -V | tail -1) != "$VERSION" ]]; then
+            echo "stable offers $VERSION, cask is already at $current; not downgrading"
+            exit 0
+          fi
+          branch="bump-omarchy-$VERSION"
+          open=$(gh pr list --head "$branch" --state open --json number --jq length)
+          [[ $open == 0 ]] || { echo "PR for $VERSION is open"; exit 0; }
+          found=0
+          git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null || found=$?
+          case $found in
+            0) echo "::notice::$branch exists with no open PR; delete the branch to bump again"; exit 0 ;;
+            2) ;;
+            *) echo "git ls-remote failed ($found)"; exit 1 ;;
+          esac
           sum=$(gh release download "v$VERSION" -R omacom/omarchy-mac-installer \
                   -p "Omarchy-Mac-Installer-$VERSION.dmg.sha256" -O - | awk '{print $1}')
           [[ $sum =~ ^[0-9a-f]{64}$ ]] || { echo "no checksum for $VERSION"; exit 1; }
           sed -i -E "s/^  version \".*\"/  version \"$VERSION\"/; s/^  sha256 \".*\"/  sha256 \"$sum\"/" Casks/omarchy.rb
-          git diff --quiet && { echo "already at $VERSION"; exit 0; }
-          git switch -c "bump-omarchy-$VERSION"
+          git switch -c "$branch"
           git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
             commit -am "omarchy $VERSION"
-          git push -u origin "bump-omarchy-$VERSION"
-          gh pr create --title "omarchy $VERSION" --body "Installer release v$VERSION."
+          git push -u origin "$branch"
+          gh pr create --title "omarchy $VERSION" \
+            --body "Installer v$VERSION, the version the signed stable catalog offers."
