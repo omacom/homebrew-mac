@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prints version=X.Y.Z and url=... for the installer the signed catalog at
+# Prints version=X.Y.Z for the installer the signed catalog at
 # $CATALOG_URL offers, after verifying its Ed25519 signature against
 # $TRUST_ROOT (base64 of the 32-byte public key). Needs OpenSSL 3 and jq.
 set -euo pipefail
@@ -22,4 +22,3 @@ url=$(jq -er .installer.downloadURL "$work/catalog.json")
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: $version" >&2; exit 1; }
 [[ $url == https://*/Omarchy-Mac-Installer-$version.dmg ]] || { echo "download does not match $version: $url" >&2; exit 1; }
 echo "version=$version"
-echo "url=$url"
