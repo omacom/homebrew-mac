@@ -1,6 +1,6 @@
 cask "omarchy" do
-  version "2.3.18"
-  sha256 "15a997bb4963bba49664fd974f15f2069f3950f22cd4bee246b3390de8550575"
+  version "2.4.0"
+  sha256 "7c0764f071c0b644cdfcfc32fce6def3e7cc7764d84e69ded1e335d177d1f4b7"
 
   url "https://github.com/omacom/omarchy-mac-installer/releases/download/v#{version}/Omarchy-Mac-Installer-#{version}.dmg"
   name "Omarchy Installer"
